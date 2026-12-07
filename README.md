@@ -22,7 +22,7 @@ MigrateV2P lit l'inventaire de votre vCenter, vous laisse choisir les VM et leur
 
 ### Avec les exécutables fournis
 
-Les exécutables sont dans [`bin/`](bin/) et dans la page **Releases** du dépôt.
+Les exécutables sont dans [`bin/`](bin/).
 
 ```bash
 # Linux
