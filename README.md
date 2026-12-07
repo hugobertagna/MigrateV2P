@@ -66,7 +66,7 @@ En bref :
 
 | Composant | Version / besoin |
 |---|---|
-| vCenter | 7.0 U2+ (API REST `/api`) |
+| vCenter | 6.7+ (API REST `/api`, ou ancienne API `/rest` détectée automatiquement) |
 | ESXi | 6.5 à 8.0, accès root |
 | Proxmox VE | 8.2+ ou 9.x, jeton API |
 | Nœud Proxmox | `libguestfs-tools` ; pour Windows, `virt-v2v` et `virtio-win.iso` |

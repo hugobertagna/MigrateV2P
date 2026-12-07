@@ -116,3 +116,72 @@ func TestSplitDatastorePath(t *testing.T) {
 		t.Fatalf("%q %q", ds, p)
 	}
 }
+
+// Older vCenter (< 7.0 U2): /api/session answers 500, only /rest works and
+// wraps answers in {"value": ...}, keyed collections as [{key, value}] arrays.
+func TestLegacyRestFallback(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/session", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+		w.Write([]byte("<h2>HTTP ERROR 500</h2>"))
+	})
+	mux.HandleFunc("POST /rest/com/vmware/cis/session", func(w http.ResponseWriter, r *http.Request) {
+		if u, p, _ := r.BasicAuth(); u != "admin" || p != "pw" {
+			w.WriteHeader(401)
+			return
+		}
+		w.Write([]byte(`{"value":"legacytok"}`))
+	})
+	var powered string
+	mux.HandleFunc("/rest/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("vmware-api-session-id") != "legacytok" {
+			w.WriteHeader(401)
+			return
+		}
+		switch {
+		case r.URL.Path == "/rest/vcenter/host":
+			w.Write([]byte(`{"value":[{"host":"host-9","name":"172.16.52.2","connection_state":"CONNECTED"}]}`))
+		case r.URL.Path == "/rest/vcenter/vm" && r.URL.Query().Get("filter.hosts") == "host-9":
+			w.Write([]byte(`{"value":[{"vm":"vm-7","name":"test-01","power_state":"POWERED_OFF"}]}`))
+		case r.URL.Path == "/rest/vcenter/vm/vm-7":
+			w.Write([]byte(`{"value":{"name":"test-01","guest_OS":"DEBIAN_10_64","power_state":"POWERED_OFF","cpu":{"count":1},"memory":{"size_MiB":2048},"boot":{"type":"BIOS"},
+			"disks":[{"key":"2000","value":{"label":"Hard disk 1","capacity":10737418240,"backing":{"vmdk_file":"[datastore1] test-01/test-01.vmdk"}}}],
+			"nics":[{"key":"4000","value":{"label":"Network adapter 1","mac_address":"00:50:56:aa:bb:cc","backing":{"network_name":"VM Network"}}}]}}`))
+		case r.URL.Path == "/rest/vcenter/vm/vm-7/power/start" && r.Method == http.MethodPost:
+			powered = "on"
+		default:
+			w.WriteHeader(404)
+		}
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := New(srv.URL, "admin", "pw", false)
+	ctx := context.Background()
+	hosts, err := c.ListHosts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vms, err := c.ListVMs(ctx, hosts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm := vms[0]
+	if vm.Name != "test-01" || vm.CPU != 1 || vm.Disks[0].SizeGB != 10 || vm.Disks[0].Datastore != "datastore1" || vm.NICs[0].PortGroup != "VM Network" {
+		t.Fatalf("bad legacy vm: %+v", vm)
+	}
+	if err := c.PowerOn(ctx, "vm-7"); err != nil || powered != "on" {
+		t.Fatalf("legacy power on: %v %q", err, powered)
+	}
+}
+
+func TestLegacyWrongPassword(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/session", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) })
+	mux.HandleFunc("POST /rest/com/vmware/cis/session", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(401) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	_, err := New(srv.URL, "a", "b", false).ListHosts(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "identifiants refusés") {
+		t.Fatalf("got %v", err)
+	}
+}

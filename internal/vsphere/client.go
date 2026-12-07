@@ -31,6 +31,7 @@ type Client struct {
 
 	mu      sync.Mutex
 	session string
+	legacy  bool // vCenter older than 7.0 U2: only the "/rest" API answers
 }
 
 // New creates a client. insecure skips TLS verification (self-signed vCenter).
@@ -56,23 +57,65 @@ type Error struct {
 func (e *Error) Error() string { return fmt.Sprintf("vcenter: HTTP %d: %s", e.Status, e.Body) }
 
 func (c *Client) login(ctx context.Context) error {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/api/session", nil)
+	tok, status, err := c.newSession(ctx, "/api/session")
+	if err == nil {
+		c.session, c.legacy = tok, false
+		return nil
+	}
+	if status == http.StatusUnauthorized || status == http.StatusForbidden || status == 0 {
+		return err
+	}
+	// /api missing (404) or broken (5xx): older vCenter, try the legacy REST API.
+	tok, _, lerr := c.newSession(ctx, "/rest/com/vmware/cis/session")
+	if lerr != nil {
+		return fmt.Errorf("%v ; API /rest : %v", err, lerr)
+	}
+	c.session, c.legacy = tok, true
+	return nil
+}
+
+func (c *Client) newSession(ctx context.Context, path string) (string, int, error) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, nil)
 	req.SetBasicAuth(c.user, c.password)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return "", 0, err
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode/100 != 2 {
-		return &Error{resp.StatusCode, "login failed"}
+		msg := "connexion refusée"
+		if resp.StatusCode == http.StatusUnauthorized {
+			msg = "identifiants refusés"
+		}
+		return "", resp.StatusCode, &Error{resp.StatusCode, msg + " (" + path + ")"}
 	}
+	b = unwrapValue(b)
 	var tok string
 	if err := json.Unmarshal(b, &tok); err != nil {
-		return fmt.Errorf("vcenter: bad session answer: %w", err)
+		return "", resp.StatusCode, fmt.Errorf("vcenter: réponse de session inattendue : %w", err)
 	}
-	c.session = tok
-	return nil
+	return tok, resp.StatusCode, nil
+}
+
+// unwrapValue strips the {"value": ...} envelope used by the legacy /rest API.
+func unwrapValue(b []byte) []byte {
+	var env map[string]json.RawMessage
+	if json.Unmarshal(b, &env) == nil && len(env) == 1 {
+		if v, ok := env["value"]; ok {
+			return v
+		}
+	}
+	return b
+}
+
+// legacyPath maps an /api path to its /rest equivalent.
+func legacyPath(p string) string {
+	p = strings.Replace(p, "/api/", "/rest/", 1)
+	p = strings.Replace(p, "?hosts=", "?filter.hosts=", 1)
+	p = strings.Replace(p, "/power?action=start", "/power/start", 1)
+	p = strings.Replace(p, "/power?action=stop", "/power/stop", 1)
+	return p
 }
 
 // do sends a request, logging in (again) when needed, and decodes JSON into out.
@@ -90,7 +133,11 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 			b, _ := json.Marshal(body)
 			rd = bytes.NewReader(b)
 		}
-		req, _ := http.NewRequestWithContext(ctx, method, c.base+path, rd)
+		target := path
+		if c.legacy {
+			target = legacyPath(path)
+		}
+		req, _ := http.NewRequestWithContext(ctx, method, c.base+target, rd)
 		req.Header.Set("vmware-api-session-id", c.session)
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
@@ -109,6 +156,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 			return &Error{resp.StatusCode, truncate(string(b), 300)}
 		}
 		if out != nil && len(b) > 0 {
+			if c.legacy {
+				b = unwrapValue(b)
+			}
 			return json.Unmarshal(b, out)
 		}
 		return nil
@@ -155,21 +205,45 @@ type vmDetail struct {
 	Boot struct {
 		Type string `json:"type"`
 	} `json:"boot"`
-	Disks map[string]struct {
+	Disks keyed[struct {
 		Label    string `json:"label"`
 		Capacity int64  `json:"capacity"`
 		Backing  struct {
 			VMDKFile string `json:"vmdk_file"`
 		} `json:"backing"`
-	} `json:"disks"`
-	NICs map[string]struct {
+	}] `json:"disks"`
+	NICs keyed[struct {
 		Label      string `json:"label"`
 		MACAddress string `json:"mac_address"`
 		Backing    struct {
 			Network     string `json:"network"`
 			NetworkName string `json:"network_name"`
 		} `json:"backing"`
-	} `json:"nics"`
+	}] `json:"nics"`
+}
+
+// keyed decodes both the /api form ({"2000": {...}}) and the legacy /rest
+// form ([{"key": "2000", "value": {...}}]) of keyed collections.
+type keyed[V any] map[string]V
+
+func (k *keyed[V]) UnmarshalJSON(b []byte) error {
+	m := map[string]V{}
+	if len(b) > 0 && b[0] == '[' {
+		var arr []struct {
+			Key   string `json:"key"`
+			Value V      `json:"value"`
+		}
+		if err := json.Unmarshal(b, &arr); err != nil {
+			return err
+		}
+		for _, e := range arr {
+			m[e.Key] = e.Value
+		}
+	} else if err := json.Unmarshal(b, &m); err != nil {
+		return err
+	}
+	*k = m
+	return nil
 }
 
 type guestIface struct {
