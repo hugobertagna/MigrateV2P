@@ -41,12 +41,12 @@ func Check(vm SourceVM) []Issue {
 	if vm.HasSnapshots {
 		out = append(out, Issue{"snapshots", SevBlock, "Snapshot VMware existant : à consolider avant migration"})
 	}
-	if len(vm.NICs) > 0 && !nicsHaveIP(vm.NICs) {
-		msg := "IP non relevées : à saisir"
+	if len(vm.NICs) > 0 && !NICsHaveIP(vm.NICs) {
+		msg := "IP inconnues : le réseau de la copie sera laissé tel quel (saisie possible)"
 		if !vm.ToolsRunning {
-			msg = "VMware Tools absent : IP à saisir"
+			msg = "VMware Tools absent : IP inconnues, réseau de la copie laissé tel quel (saisie possible)"
 		}
-		out = append(out, Issue{"no_ip", SevBlock, msg})
+		out = append(out, Issue{"no_ip", SevWarn, msg})
 	}
 	if vm.OSFamily == OSWindows {
 		out = append(out, Issue{"windows_virtio", SevWarn, "Pilotes VirtIO injectés hors ligne"})
@@ -67,7 +67,8 @@ func Blocked(issues []Issue) bool {
 	return false
 }
 
-func nicsHaveIP(nics []NIC) bool {
+// NICsHaveIP reports whether every NIC has at least one known IP address.
+func NICsHaveIP(nics []NIC) bool {
 	for _, n := range nics {
 		if len(n.IPs) == 0 {
 			return false

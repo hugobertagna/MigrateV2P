@@ -50,3 +50,19 @@ func TestRejectsUnsafeVolume(t *testing.T) {
 		t.Fatal("want error")
 	}
 }
+
+func TestUnknownIPsLeaveNetworkUntouched(t *testing.T) {
+	r := &rec{}
+	p := Preparer{R: r, HostFor: func(n string) string { return n }}
+	it := model.WaveItem{VMID: 106, TargetNode: "pve3", VM: model.SourceVM{OSFamily: model.OSLinux, NICs: []model.NIC{{MAC: "00:50:56:a1:12:09"}}}}
+	if err := p.Prepare(context.Background(), it, []string{"local-lvm:vm-106-disk-0"}, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.cmds) != 0 {
+		t.Fatalf("no command expected on the node, got %v", r.cmds)
+	}
+	cmds, _, _ := Commands(model.WaveItem{VMID: 107, VM: model.SourceVM{OSFamily: model.OSWindows, NICs: []model.NIC{{MAC: "m"}}}}, []string{"/dev/pve/vm-107-disk-0"})
+	if len(cmds) != 1 || !strings.Contains(cmds[0], "virt-v2v-in-place") {
+		t.Fatalf("windows without IP: only VirtIO injection expected, got %v", cmds)
+	}
+}

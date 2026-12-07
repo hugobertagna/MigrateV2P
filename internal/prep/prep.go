@@ -65,8 +65,12 @@ func Commands(it model.WaveItem, paths []string) (cmds []string, files map[strin
 		adds += " -a " + p
 	}
 	id := strconv.Itoa(it.VMID)
+	keepNet := !model.NICsHaveIP(it.VM.NICs) // IPs unknown: leave the guest network as it was
 	switch it.VM.OSFamily {
 	case model.OSLinux:
+		if keepNet {
+			return nil, files, nil
+		}
 		script := "/tmp/migratev2p-" + id + ".sh"
 		files[script] = guestnet.LinuxScript(it.VM.NICs)
 		cmds = append(cmds,
@@ -74,10 +78,14 @@ func Commands(it model.WaveItem, paths []string) (cmds []string, files map[strin
 			"rm -f "+script, // our own temp file on the node
 		)
 	case model.OSWindows:
+		virtio := "VIRTIO_WIN=${VIRTIO_WIN:-/var/lib/vz/template/iso/virtio-win.iso} virt-v2v-in-place -i disk " + paths[0]
+		if keepNet {
+			return []string{virtio}, files, nil
+		}
 		ps1 := "/tmp/migratev2p-" + id + ".ps1"
 		files[ps1] = guestnet.WindowsScript(it.VM.NICs)
 		cmds = append(cmds,
-			"VIRTIO_WIN=${VIRTIO_WIN:-/var/lib/vz/template/iso/virtio-win.iso} virt-v2v-in-place -i disk "+paths[0],
+			virtio,
 			"virt-customize"+adds+" --mkdir /MigrateV2P --upload "+ps1+":/MigrateV2P/netconfig.ps1"+
 				` --firstboot-command 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\MigrateV2P\netconfig.ps1'`,
 			"rm -f "+ps1,
@@ -93,6 +101,13 @@ func (p Preparer) Prepare(ctx context.Context, it model.WaveItem, disks []string
 	if it.VM.OSFamily == model.OSOther {
 		log("OS non reconnu : préparation ignorée, réseau à vérifier à la main")
 		return nil
+	}
+	if !model.NICsHaveIP(it.VM.NICs) {
+		if it.VM.OSFamily == model.OSLinux {
+			log("IP inconnues : configuration réseau de la copie laissée telle quelle (à vérifier après démarrage)")
+			return nil
+		}
+		log("IP inconnues : seuls les pilotes VirtIO sont injectés, réseau laissé tel quel")
 	}
 	host := p.HostFor(it.TargetNode)
 	need := "virt-customize"
@@ -128,6 +143,8 @@ func (p Preparer) Prepare(ctx context.Context, it model.WaveItem, disks []string
 			return err
 		}
 	}
-	log("Configuration réseau écrite dans la copie (MAC conservées)")
+	if model.NICsHaveIP(it.VM.NICs) {
+		log("Configuration réseau écrite dans la copie (MAC conservées)")
+	}
 	return nil
 }

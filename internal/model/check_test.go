@@ -10,11 +10,11 @@ func codes(is []Issue) map[string]bool {
 	return m
 }
 
-func TestCheckNoToolsBlocks(t *testing.T) {
+func TestCheckUnknownIPOnlyWarns(t *testing.T) {
 	vm := SourceVM{OSFamily: OSLinux, NICs: []NIC{{MAC: "00:50:56:00:00:01"}}}
 	is := Check(vm)
-	if !codes(is)["no_ip"] || !Blocked(is) {
-		t.Fatalf("want blocking no_ip, got %+v", is)
+	if !codes(is)["no_ip"] || Blocked(is) {
+		t.Fatalf("want non-blocking no_ip, got %+v", is)
 	}
 }
 

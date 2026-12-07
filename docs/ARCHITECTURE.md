@@ -40,7 +40,7 @@
 
 | Étape | Mode test | Mode bascule |
 |---|---|---|
-| 1. Vérifications | IP connues, pas de snapshot, données réseau valides | idem |
+| 1. Vérifications | pas de snapshot, données réseau valides (IP facultatives) | idem |
 | 2. Extinction source | arrêt propre via VMware Tools (extinction forcée seulement si autorisée) | idem |
 | 3. Copie | VMID libre revérifié, stockage `esxi` vers l'hôte, `import-metadata`, `qm create` avec `import-from` | idem |
 | 4. Source rallumée | oui, **même en cas d'échec ou d'annulation** | — (source laissée éteinte) |
@@ -58,7 +58,7 @@
 
 ## Conservation des IP
 
-1. **Relevé** : l'API vSphere `guest/networking` donne les IP, préfixes, passerelles et DNS par MAC. Si VMware Tools est absent, on les saisit dans l'interface.
+1. **Relevé** : l’API vSphere `guest/networking` donne les IP, préfixes, passerelles et DNS par MAC. Si VMware Tools est absent, on peut les saisir dans l’interface. **Sans IP connue, le réseau de la copie est laissé tel quel** (seuls les pilotes VirtIO sont injectés pour Windows).
 2. **MAC** : chaque carte VirtIO reprend la MAC de la carte VMware.
 3. **Linux** : un fichier `.link` systemd nomme chaque carte `netN` d'après sa MAC, puis une configuration statique est écrite pour la pile détectée. L'ancienne configuration est sauvegardée dans `/root/migratev2p-backup`.
 4. **Windows** : `virt-v2v-in-place` injecte les pilotes VirtIO. Un script PowerShell de premier démarrage applique l'IP à la carte qui porte la même MAC et retire les anciennes cartes VMware fantômes.

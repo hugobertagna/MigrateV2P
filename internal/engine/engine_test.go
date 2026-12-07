@@ -152,7 +152,7 @@ func TestVMIDTakenMeanwhileIsReallocated(t *testing.T) {
 func TestBlockedVMFailsBeforeTouchingSource(t *testing.T) {
 	e, src, _, _ := setup(t, model.ModeTest, nil)
 	_ = e.Store.Update(func(st *store.State) error {
-		st.Waves[0].Items[0].VM.NICs[0].IPs = nil
+		st.Waves[0].Items[0].VM.HasSnapshots = true
 		return nil
 	})
 	e.RunWave(context.Background(), "w1")

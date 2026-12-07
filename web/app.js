@@ -87,7 +87,7 @@ function readiness(vm) {
   return '<div class="pills">' + is.map((i) => `<span class="pill ${i.severity === 'block' ? 'bad' : 'warn'}">${esc(shortIssue(i))}</span>`).join('') + '</div>';
 }
 function shortIssue(i) {
-  return { no_ip: 'IP à saisir', snapshots: 'Snapshot existant', windows_virtio: 'VirtIO injecté', unknown_os: 'OS inconnu', read_error: 'Lecture impossible' }[i.code] || i.message;
+  return { no_ip: 'IP inconnues', snapshots: 'Snapshot existant', windows_virtio: 'VirtIO injecté', unknown_os: 'OS inconnu', read_error: 'Lecture impossible' }[i.code] || i.message;
 }
 
 function setHeader(title, crumbs = '', actions = '') {
@@ -265,7 +265,7 @@ function openVM(id) {
         <dt>Identifiant</dt><dd class="mono">${esc(v.id)}</dd>
       </dl>
       <div><h3>Disques</h3><div class="table-wrap"><table><tbody>${(v.disks || []).map((d) => `<tr><td class="mono wrap">${esc(d.path)}</td><td class="num">${gb(d.size_gb)}</td></tr>`).join('')}</tbody></table></div></div>
-      <div><h3>Cartes réseau</h3><p class="subtle">MAC conservées sur Proxmox. ${needIP ? 'Saisissez la configuration IP à réappliquer.' : 'Configuration relevée via VMware Tools.'}</p>
+      <div><h3>Cartes réseau</h3><p class="subtle">MAC conservées sur Proxmox. ${needIP ? 'Facultatif : saisissez les IP pour qu’elles soient réappliquées. Sans IP, le réseau de la copie est laissé tel quel.' : 'Configuration relevée via VMware Tools.'}</p>
       <form id="ip-form" class="items">${(v.nics || []).map((n, i) => nicBlock(n, i, needIP)).join('')}</form></div>
     </div>
     ${needIP ? `<div class="drawer-f"><button class="btn" data-act="close-drawer">Annuler</button><button class="btn primary" data-act="save-ip" data-id="${esc(v.id)}">${icon('save')}Enregistrer les IP</button></div>` : ''}
