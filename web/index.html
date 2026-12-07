@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MigrateV2P</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar" aria-label="Navigation">
+    <a class="brand" href="#/">
+      <img src="logo.svg" alt="" width="28" height="28">
+      <span>MigrateV2P</span>
+    </a>
+    <nav class="nav" id="nav">
+      <a href="#/" data-route="overview"><span class="ico" data-icon="grid"></span>Vue d'ensemble</a>
+      <a href="#/inventory" data-route="inventory"><span class="ico" data-icon="server"></span>Inventaire</a>
+      <a href="#/mappings" data-route="mappings"><span class="ico" data-icon="link"></span>Correspondances</a>
+      <a href="#/waves" data-route="waves"><span class="ico" data-icon="layers"></span>Vagues</a>
+      <a href="#/settings" data-route="settings"><span class="ico" data-icon="settings"></span>Paramètres</a>
+    </nav>
+    <div class="side-foot">
+      <div class="conn" id="conn-source"><span class="dot"></span><span class="conn-label">Source</span><span class="conn-val">…</span></div>
+      <div class="conn" id="conn-target"><span class="dot"></span><span class="conn-label">Cible</span><span class="conn-val">…</span></div>
+      <div class="version" id="version"></div>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <div>
+        <div class="crumbs" id="crumbs"></div>
+        <h1 id="title">MigrateV2P</h1>
+      </div>
+      <div class="top-actions" id="top-actions"></div>
+    </header>
+    <div id="demo-banner" class="banner" hidden>Mode démo : vCenter et Proxmox sont simulés. Aucune action n'est envoyée à une vraie infrastructure.</div>
+    <main id="view" class="view" tabindex="-1"></main>
+  </div>
+</div>
+<div id="drawer-root"></div>
+<div id="modal-root"></div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>
