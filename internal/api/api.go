@@ -39,6 +39,7 @@ type Server struct {
 	backend Backend
 	inv     []HostInventory
 	invAt   time.Time
+	invLoad sync.Mutex // one vCenter read at a time; concurrent callers share it
 }
 
 // NewServer wires the server.
@@ -148,16 +149,34 @@ type HostView struct {
 	Datacenter string   `json:"datacenter,omitempty"`
 	Cluster    string   `json:"cluster,omitempty"`
 	VMs        []VMView `json:"vms"`
+	Error      string   `json:"error,omitempty"`
 }
 
 func (s *Server) loadInventory(ctx context.Context, refresh bool) ([]HostInventory, error) {
-	s.mu.RLock()
-	inv, at := s.inv, s.invAt
-	s.mu.RUnlock()
-	if inv != nil && !refresh && time.Since(at) < 10*time.Minute {
+	asked := time.Now()
+	fresh := func() ([]HostInventory, bool) {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		if s.inv == nil {
+			return nil, false
+		}
+		if refresh {
+			return s.inv, s.invAt.After(asked) // a read finished after this refresh was asked
+		}
+		return s.inv, time.Since(s.invAt) < 10*time.Minute
+	}
+	if inv, ok := fresh(); ok {
 		return inv, nil
 	}
-	inv, err := s.be().Inventory(ctx)
+	s.invLoad.Lock()
+	defer s.invLoad.Unlock()
+	if inv, ok := fresh(); ok { // another request loaded it while we waited
+		return inv, nil
+	}
+	// Detached from the browser request: a closed tab must not cancel a long read.
+	lctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	inv, err := s.be().Inventory(lctx)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +214,7 @@ func (s *Server) inventory(w http.ResponseWriter, r *http.Request) {
 	s.st.View(func(st *store.State) { manual = st.ManualIP })
 	out := make([]HostView, 0, len(inv))
 	for _, h := range inv {
-		hv := HostView{Name: h.Name, Datacenter: h.Datacenter, Cluster: h.Cluster}
+		hv := HostView{Name: h.Name, Datacenter: h.Datacenter, Cluster: h.Cluster, Error: h.Error, VMs: []VMView{}}
 		for _, v := range h.VMs {
 			v = withManual(v, manual)
 			hv.VMs = append(hv.VMs, VMView{SourceVM: v, Issues: model.Check(v)})

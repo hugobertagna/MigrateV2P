@@ -29,10 +29,14 @@ type Client struct {
 	password string
 	http     *http.Client
 
-	mu      sync.Mutex
+	mu      sync.Mutex // guards session/legacy
 	session string
 	legacy  bool // vCenter older than 7.0 U2: only the "/rest" API answers
+	slots   chan struct{}
 }
+
+// MaxParallel is the number of simultaneous requests sent to vCenter.
+const MaxParallel = 12
 
 // New creates a client. insecure skips TLS verification (self-signed vCenter).
 func New(baseURL, user, password string, insecure bool) *Client {
@@ -40,11 +44,13 @@ func New(baseURL, user, password string, insecure bool) *Client {
 	if insecure {
 		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // opt-in for self-signed vCenter
 	}
+	tr.MaxIdleConnsPerHost = MaxParallel
 	return &Client{
 		base:     strings.TrimRight(baseURL, "/"),
 		user:     user,
 		password: password,
 		http:     &http.Client{Transport: tr, Timeout: 60 * time.Second},
+		slots:    make(chan struct{}, MaxParallel),
 	}
 }
 
@@ -118,15 +124,32 @@ func legacyPath(p string) string {
 	return p
 }
 
-// do sends a request, logging in (again) when needed, and decodes JSON into out.
-func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+// sessionInfo returns the current session, logging in when there is none.
+func (c *Client) sessionInfo(ctx context.Context, stale string) (string, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.session == "" || c.session == stale {
+		if err := c.login(ctx); err != nil {
+			return "", false, err
+		}
+	}
+	return c.session, c.legacy, nil
+}
+
+// do sends a request, logging in (again) when needed, and decodes JSON into out.
+// Up to MaxParallel requests run at once.
+func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	stale := ""
 	for attempt := 0; attempt < 2; attempt++ {
-		if c.session == "" {
-			if err := c.login(ctx); err != nil {
-				return err
-			}
+		session, legacy, err := c.sessionInfo(ctx, stale)
+		if err != nil {
+			return err
 		}
 		var rd io.Reader
 		if body != nil {
@@ -134,11 +157,11 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 			rd = bytes.NewReader(b)
 		}
 		target := path
-		if c.legacy {
+		if legacy {
 			target = legacyPath(path)
 		}
 		req, _ := http.NewRequestWithContext(ctx, method, c.base+target, rd)
-		req.Header.Set("vmware-api-session-id", c.session)
+		req.Header.Set("vmware-api-session-id", session)
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -149,14 +172,14 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		b, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			c.session = ""
+			stale = session
 			continue
 		}
 		if resp.StatusCode/100 != 2 {
 			return &Error{resp.StatusCode, truncate(string(b), 300)}
 		}
 		if out != nil && len(b) > 0 {
-			if c.legacy {
+			if legacy {
 				b = unwrapValue(b)
 			}
 			return json.Unmarshal(b, out)
@@ -275,19 +298,30 @@ type guestNetworking struct {
 }
 
 // ListVMs returns full details for every VM on the given host (moref id).
+// VMs are read in parallel; a VM that cannot be read is returned with
+// ReadError set instead of failing the whole inventory.
 func (c *Client) ListVMs(ctx context.Context, host Host) ([]model.SourceVM, error) {
 	var sums []vmSummary
 	if err := c.do(ctx, http.MethodGet, "/api/vcenter/vm?hosts="+url.QueryEscape(host.ID), nil, &sums); err != nil {
 		return nil, err
 	}
-	out := make([]model.SourceVM, 0, len(sums))
-	for _, s := range sums {
-		vm, err := c.GetVM(ctx, s.VM)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", s.Name, err)
-		}
-		vm.Host = host.Name
-		out = append(out, vm)
+	out := make([]model.SourceVM, len(sums))
+	var wg sync.WaitGroup
+	for i, s := range sums {
+		wg.Add(1)
+		go func(i int, s vmSummary) {
+			defer wg.Done()
+			vm, err := c.GetVM(ctx, s.VM)
+			if err != nil {
+				vm = model.SourceVM{ID: s.VM, Name: s.Name, PowerState: s.PowerState, OSFamily: model.OSOther, ReadError: err.Error()}
+			}
+			vm.Host = host.Name
+			out[i] = vm
+		}(i, s)
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil

@@ -87,7 +87,7 @@ function readiness(vm) {
   return '<div class="pills">' + is.map((i) => `<span class="pill ${i.severity === 'block' ? 'bad' : 'warn'}">${esc(shortIssue(i))}</span>`).join('') + '</div>';
 }
 function shortIssue(i) {
-  return { no_ip: 'IP à saisir', snapshots: 'Snapshot existant', windows_virtio: 'VirtIO injecté', unknown_os: 'OS inconnu' }[i.code] || i.message;
+  return { no_ip: 'IP à saisir', snapshots: 'Snapshot existant', windows_virtio: 'VirtIO injecté', unknown_os: 'OS inconnu', read_error: 'Lecture impossible' }[i.code] || i.message;
 }
 
 function setHeader(title, crumbs = '', actions = '') {
@@ -122,7 +122,9 @@ async function route() {
   const navName = name === 'wave' ? 'waves' : (name || 'overview');
   $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === navName));
   const view = $('#view');
-  view.innerHTML = '<div class="card card-b"><div class="skeleton"></div></div>';
+  view.innerHTML = S.inv || name === 'settings' || name === 'waves' || name === 'wave'
+    ? '<div class="card card-b"><div class="skeleton"></div></div>'
+    : `<div class="card"><div class="empty"><span class="spinner" aria-hidden="true"></span><strong>Lecture de l’inventaire vCenter…</strong><span>Toutes les VM de tous les hôtes sont lues une première fois. Avec beaucoup d’hôtes, comptez 1 à 2 minutes, puis les pages s’ouvrent instantanément.</span></div></div>`;
   try { await fn(view, arg); applyBars(view); } catch (e) {
     view.innerHTML = `<div class="card"><div class="empty">${icon('alert')}<strong>Impossible de charger cette page</strong><span>${esc(e.message)}</span><button class="btn" data-act="retry">Réessayer</button></div></div>`;
   }
@@ -190,13 +192,15 @@ function renderInventory(view) {
   setHeader('Inventaire', `Source · ${esc(S.inv.source)}`, `<span class="subtle inline">Mis à jour ${fmtTime(S.inv.updated)}</span><button class="btn" data-act="refresh-inv">${icon('refresh')}Rafraîchir</button>`);
   const vms = filteredVMs();
   const all = allVMs();
+  const badHosts = S.inv.hosts.filter((h) => h.error);
   view.innerHTML = `
+  ${badHosts.length ? `<div class="callout warn">${icon('alert')}<p>${badHosts.length} hôte(s) illisible(s) : ${badHosts.map((h) => `<strong>${esc(h.name)}</strong> (${esc(h.error)})`).join(', ')}. Les autres hôtes sont affichés normalement.</p></div>` : ''}
   <div class="split">
     <section class="card side" aria-label="Hôtes">
       <div class="hosts">
         <div class="group">${esc(S.inv.source)}</div>
         <button class="host ${!S.host ? 'active' : ''}" data-host=""><span>Tous les hôtes</span><span class="count">${all.length}</span></button>
-        ${S.inv.hosts.map((h) => `<button class="host ${S.host === h.name ? 'active' : ''}" data-host="${esc(h.name)}"><span>${esc(h.name)}</span><span class="count">${h.vms.length}</span></button>`).join('')}
+        ${S.inv.hosts.map((h) => `<button class="host ${S.host === h.name ? 'active' : ''}" data-host="${esc(h.name)}" ${h.error ? `title="${esc(h.error)}"` : ''}><span>${esc(h.name)}</span>${h.error ? '<span class="pill bad plain">Erreur</span>' : `<span class="count">${h.vms.length}</span>`}</button>`).join('')}
       </div>
     </section>
     <section class="card fill" aria-label="Machines virtuelles">
@@ -533,7 +537,7 @@ document.addEventListener('click', async (e) => {
     e.preventDefault();
     switch (act) {
       case 'retry': return route();
-      case 'refresh-inv': try { await loadBase(true); renderInventory($('#view')); toast('Inventaire rafraîchi'); } catch (err) { fail(err); } return;
+      case 'refresh-inv': a.disabled = true; a.textContent = 'Lecture…'; try { await loadBase(true); renderInventory($('#view')); toast('Inventaire rafraîchi'); } catch (err) { fail(err); if (S.inv) renderInventory($('#view')); } return;
       case 'clear-sel': S.sel.clear(); return renderInventory($('#view'));
       case 'new-wave': return newWave();
       case 'create-wave': return createWave();

@@ -2,10 +2,12 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -181,5 +183,34 @@ func TestSettingsNeverReturnSecrets(t *testing.T) {
 		if bytes.Contains([]byte(body), []byte(s)) {
 			t.Fatalf("secret %q leaked", s)
 		}
+	}
+}
+
+type countingBackend struct {
+	*DemoBackend
+	mu    sync.Mutex
+	calls int
+}
+
+func (c *countingBackend) Inventory(ctx context.Context) ([]HostInventory, error) {
+	c.mu.Lock()
+	c.calls++
+	c.mu.Unlock()
+	time.Sleep(50 * time.Millisecond)
+	return c.DemoBackend.Inventory(ctx)
+}
+
+func TestConcurrentInventoryLoadsOnce(t *testing.T) {
+	s, h, st := newTestServer(t, config.Default())
+	cb := &countingBackend{DemoBackend: NewDemo(st)}
+	s.backend = cb
+	var wg sync.WaitGroup
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); do(t, h, "GET", "/api/inventory", nil) }()
+	}
+	wg.Wait()
+	if cb.calls != 1 {
+		t.Fatalf("vCenter read %d times, want 1", cb.calls)
 	}
 }

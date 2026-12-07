@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/url"
 	"sort"
+	"strings"
+	"sync"
 
 	"migratev2p/internal/config"
 	"migratev2p/internal/engine"
@@ -65,21 +67,32 @@ func (b *RealBackend) Name() string {
 // Engine implements Backend.
 func (b *RealBackend) Engine() *engine.Engine { return b.eng }
 
-// Inventory implements Backend.
+// Inventory implements Backend. Hosts are read in parallel (the vSphere
+// client caps concurrent requests); an unreadable host is reported, not fatal.
 func (b *RealBackend) Inventory(ctx context.Context) ([]HostInventory, error) {
 	hosts, err := b.vs.ListHosts(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]HostInventory, 0, len(hosts))
-	for _, h := range hosts {
-		vms, err := b.vs.ListVMs(ctx, h)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, HostInventory{Name: h.Name, VMs: vms})
+	out := make([]HostInventory, len(hosts))
+	var wg sync.WaitGroup
+	for i, h := range hosts {
+		wg.Add(1)
+		go func(i int, h vsphere.Host) {
+			defer wg.Done()
+			hi := HostInventory{Name: h.Name}
+			if h.State != "" && h.State != "CONNECTED" {
+				hi.Error = "hôte " + strings.ToLower(h.State)
+			} else if vms, err := b.vs.ListVMs(ctx, h); err != nil {
+				hi.Error = err.Error()
+			} else {
+				hi.VMs = vms
+			}
+			out[i] = hi
+		}(i, h)
 	}
-	return out, nil
+	wg.Wait()
+	return out, ctx.Err()
 }
 
 // Target implements Backend.

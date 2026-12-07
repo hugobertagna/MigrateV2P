@@ -35,6 +35,9 @@ func OSFamilyOf(guest string) string {
 // Check returns the issues found on a VM before migration.
 func Check(vm SourceVM) []Issue {
 	var out []Issue
+	if vm.ReadError != "" {
+		return []Issue{{"read_error", SevBlock, "Détails illisibles dans vCenter : " + vm.ReadError}}
+	}
 	if vm.HasSnapshots {
 		out = append(out, Issue{"snapshots", SevBlock, "Snapshot VMware existant : à consolider avant migration"})
 	}

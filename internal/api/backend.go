@@ -14,6 +14,7 @@ type HostInventory struct {
 	Datacenter string           `json:"datacenter,omitempty"`
 	Cluster    string           `json:"cluster,omitempty"`
 	VMs        []model.SourceVM `json:"vms"`
+	Error      string           `json:"error,omitempty"`
 }
 
 // NodeInfo is one Proxmox node with what the mappings can target.

@@ -252,3 +252,5 @@ td.w160 { min-width: 160px; }
 .mt { margin-top: 12px; }
 .mt-s { margin: 10px 0 0; }
 .split > .side.wide { max-width: none; flex: 1 1 360px; }
+.spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--brand); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

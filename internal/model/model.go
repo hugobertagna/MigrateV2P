@@ -73,7 +73,8 @@ type SourceVM struct {
 	NICs         []NIC    `json:"nics"`
 	ToolsRunning bool     `json:"tools_running"`
 	HasSnapshots bool     `json:"has_snapshots"`
-	VMXPath      string   `json:"vmx_path"` // "[datastore] vm/vm.vmx", used by the import
+	VMXPath      string   `json:"vmx_path"`             // "[datastore] vm/vm.vmx", used by the import
+	ReadError    string   `json:"read_error,omitempty"` // details could not be read from vCenter
 }
 
 // TotalDiskGB sums disk sizes.

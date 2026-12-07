@@ -2,10 +2,13 @@ package vsphere
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func fakeVCenter(t *testing.T) *httptest.Server {
@@ -183,5 +186,62 @@ func TestLegacyWrongPassword(t *testing.T) {
 	_, err := New(srv.URL, "a", "b", false).ListHosts(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "identifiants refusés") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestListVMsParallelAndTolerant(t *testing.T) {
+	var mu sync.Mutex
+	inflight, peak := 0, 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/session", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`"tok"`)) })
+	mux.HandleFunc("GET /api/vcenter/vm", func(w http.ResponseWriter, r *http.Request) {
+		var vms []string
+		for i := 0; i < 30; i++ {
+			vms = append(vms, fmt.Sprintf(`{"vm":"vm-%d","name":"vm%02d","power_state":"POWERED_OFF"}`, i, i))
+		}
+		w.Write([]byte("[" + strings.Join(vms, ",") + "]"))
+	})
+	mux.HandleFunc("GET /api/vcenter/vm/{id}", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		inflight++
+		if inflight > peak {
+			peak = inflight
+		}
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		mu.Lock()
+		inflight--
+		mu.Unlock()
+		if r.PathValue("id") == "vm-7" {
+			w.WriteHeader(500)
+			return
+		}
+		w.Write([]byte(`{"name":"x","guest_OS":"UBUNTU_64","power_state":"POWERED_OFF","cpu":{"count":1},"memory":{"size_MiB":1024},"boot":{"type":"BIOS"},"disks":{},"nics":{}}`))
+	})
+	mux.HandleFunc("GET /api/vcenter/vm/{id}/tools", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"run_state":"NOT_RUNNING"}`)) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	start := time.Now()
+	vms, err := New(srv.URL, "a", "b", false).ListVMs(context.Background(), Host{ID: "host-1", Name: "esxi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vms) != 30 {
+		t.Fatalf("got %d vms", len(vms))
+	}
+	if peak < 2 || peak > MaxParallel {
+		t.Fatalf("peak concurrency %d, want 2..%d", peak, MaxParallel)
+	}
+	if time.Since(start) > 400*time.Millisecond {
+		t.Fatalf("too slow: %v (not parallel?)", time.Since(start))
+	}
+	bad := 0
+	for _, v := range vms {
+		if v.ReadError != "" {
+			bad++
+		}
+	}
+	if bad != 1 {
+		t.Fatalf("want exactly one unreadable VM, got %d", bad)
 	}
 }
